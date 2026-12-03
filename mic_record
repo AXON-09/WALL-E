@@ -1,0 +1,103 @@
+
+#include <WiFi.h>
+#include <ESP_I2S.h>
+
+const char* ssid = "AXON_LOQ";
+const char* password = "12345678";
+
+const char* laptopIP = "192.168.137.1";
+const int laptopPort = 5000;
+
+const int SAMPLE_RATE = 16000;
+const int RECORD_SECONDS = 5;
+const int TOTAL_SAMPLES = SAMPLE_RATE * RECORD_SECONDS;
+
+I2SClass I2S;
+WiFiClient client;
+
+int32_t rawSamples[256];
+int16_t pcmSamples[256];
+
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  Serial.println("Connecting to laptop hotspot...");
+
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWiFi connected!");
+
+  I2S.setPins(18, 19, -1, 34);
+
+  if (!I2S.begin(
+        I2S_MODE_STD,
+        SAMPLE_RATE,
+        I2S_DATA_BIT_WIDTH_32BIT,
+        I2S_SLOT_MODE_MONO,
+        I2S_STD_SLOT_LEFT)) {
+    Serial.println("Microphone initialization failed!");
+    while (true) delay(1000);
+  }
+
+  Serial.println("Microphone ready!");
+  delay(1000);
+}
+
+void loop() {
+  Serial.println("Connecting to laptop...");
+
+  if (!client.connect(laptopIP, laptopPort)) {
+    Serial.println("Laptop connection failed!");
+    delay(3000);
+    return;
+  }
+
+  Serial.println("Recording for 5 seconds. Speak now!");
+
+  int totalSent = 0;
+
+  while (totalSent < TOTAL_SAMPLES) {
+    int remaining = TOTAL_SAMPLES - totalSent;
+    int samplesToRead = min(256, remaining);
+
+    size_t bytesRead = I2S.readBytes(
+      (char*)rawSamples,
+      samplesToRead * sizeof(int32_t)
+    );
+
+    int count = bytesRead / sizeof(int32_t);
+
+    if (count == 0) continue;
+
+    for (int i = 0; i < count; i++) {
+      pcmSamples[i] = (int16_t)(rawSamples[i] >> 16);
+    }
+
+    size_t bytesToSend = count * sizeof(int16_t);
+    size_t sent = client.write(
+      (uint8_t*)pcmSamples,
+      bytesToSend
+    );
+
+    totalSent += sent / sizeof(int16_t);
+
+    if (sent != bytesToSend) {
+      Serial.println("Audio transmission interrupted!");
+      break;
+    }
+  }
+
+  client.stop();
+
+  Serial.print("Samples sent: ");
+  Serial.println(totalSent);
+
+  Serial.println("Recording transfer finished.");
+  delay(5000);
+}
